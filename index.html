@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Orbit</title>
+<link rel="icon" type="image/png" href="orbit-icon.png">
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;overflow:hidden;background:#0e0f13;font-family:Unbounded,system-ui,sans-serif}
+canvas{display:block;width:100%;height:100%;max-width:520px;margin:auto;touch-action:none;user-select:none;-webkit-user-select:none;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-label="Orbit game. Press space or tap to jump."></canvas>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d'),W=400,TAU=Math.PI*2,O='#ffb000';
+let H=700,S=1,state='menu',rings,b,cam,score,combo,best=0,parts=[],trail=[],gems=[],shake=0,msg='',msgT=0,overAt=0,ac;
+try{best=+localStorage.getItem('orbitBest')||0}catch(e){}
+const rnd=(a,z)=>a+Math.random()*(z-a);
+function resize(){const r=c.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);c.width=r.width*d;c.height=r.height*d;S=c.width/W;H=c.height/S}
+addEventListener('resize',resize);resize();
+function beep(f,len){if(!ac)return;const o=ac.createOscillator(),v=ac.createGain(),t=ac.currentTime;o.frequency.value=f;v.gain.setValueAtTime(.12,t);v.gain.exponentialRampToValueAtTime(.001,t+len);o.connect(v).connect(ac.destination);o.start(t);o.stop(t+len)}
+let count=0;
+function addRing(){
+ const p=rings[rings.length-1],d=Math.min(count/40,1);count++;
+ let x;do x=rnd(60,W-60);while(Math.abs(x-p.x)<60);
+ const y=p.y-rnd(150,190);
+ rings.push({x,y,r:34-d*16,id:count,vx:count>8&&Math.random()<.2+d*.5?rnd(35,60+d*60)*(Math.random()<.5?-1:1):0});
+}
+function reset(){
+ count=0;cam=0;score=0;combo=0;parts=[];trail=[];gems=[];shake=0;msgT=0;
+ rings=[{x:W/2,y:H*.72,r:36,id:0,vx:0}];
+ while(rings.length<8)addRing();
+ b={on:rings[0],a:Math.PI/2,dir:1,x:W/2,y:H*.72+36,vx:0,vy:0};
+}
+function tap(){
+ c.focus();
+ try{ac=ac||new AudioContext();ac.resume()}catch(e){}
+ if(state==='play'){
+  if(!b.on)return;
+  const v=620;b.vx=-Math.sin(b.a)*b.dir*v;b.vy=Math.cos(b.a)*b.dir*v;b.from=b.on;b.on=null;beep(300,.08);
+ }else if(performance.now()-overAt>500){reset();state='play'}
+}
+c.addEventListener('pointerdown',tap);
+addEventListener('keydown',e=>{if(e.code==='Space'&&!e.repeat){e.preventDefault();tap()}});
+function die(){
+ state='over';overAt=performance.now();beep(90,.5);
+ if(score>best){best=score;try{localStorage.setItem('orbitBest',best)}catch(e){}}
+}
+function update(dt){
+ const d=Math.min(count/45,1);
+ for(const n of rings){n.x+=n.vx*dt;if(n.x<50||n.x>W-50){n.vx*=-1;n.x=Math.max(50,Math.min(W-50,n.x))}}
+ if(score>0)cam-=(14+Math.min(score*2,80))*dt;
+ if(b.on){
+  b.a+=b.dir*(2.8+d*2.2)*dt;
+  b.x=b.on.x+Math.cos(b.a)*b.on.r;b.y=b.on.y+Math.sin(b.a)*b.on.r;
+  const want=b.on.y-H*.72;if(want<cam)cam+=(want-cam)*Math.min(1,dt*6);
+ }else{
+  b.x+=b.vx*dt;b.y+=b.vy*dt;
+  if(b.x<7||b.x>W-7){b.vx*=-1;b.x=Math.max(7,Math.min(W-7,b.x))}
+  gems=gems.filter(m=>{
+   if(Math.hypot(m.x-b.x,m.y-b.y)>16)return true;
+   score+=3;msg='Gem +3';msgT=1;beep(1200,.15);for(let i=0;i<10;i++)parts.push({x:m.x,y:m.y,vx:rnd(-90,90),vy:rnd(-90,90),l:1});return false;
+  });
+  for(const n of rings){
+   if(n.id<=b.from.id||Math.hypot(n.x-b.x,n.y-b.y)>n.r+5)continue;
+   const miss=Math.abs((n.x-b.x)*b.vy-(n.y-b.y)*b.vx)/620;
+   if(miss<8){combo++;msg='Perfect x'+combo;beep(600+combo*60,.2)}else{combo=0;msg='';beep(480,.1)}
+   score+=n.id-b.from.id+combo;msgT=1;
+   if(combo){shake=Math.min(4+combo*2,12)}
+   if(navigator.vibrate)navigator.vibrate(combo?[20,30,20]:12);
+   b.dir=(b.x-n.x)*b.vy-(b.y-n.y)*b.vx>0?1:-1;
+   b.a=Math.atan2(b.y-n.y,b.x-n.x);b.on=n;
+   for(let i=0;i<16;i++)parts.push({x:b.x,y:b.y,vx:rnd(-120,120),vy:rnd(-120,120),l:1});
+   break;
+  }
+ }
+ while(rings[rings.length-1].y>cam-300)addRing();
+ rings=rings.filter(n=>n.y<cam+H+60);
+ if(b.y>cam+H+10||b.y<cam-10)die();
+}
+function text(s,y,size,col='#f2f2ef'){g.fillStyle=col;g.font=`${size>20?800:400} ${size}px Unbounded,sans-serif`;g.textAlign='center';g.fillText(s,W/2,y)}
+function draw(){
+ g.setTransform(S,0,0,S,0,0);g.fillStyle='#0e0f13';g.fillRect(0,0,W,H);
+ if(state==='play')text(score,H*.22,80,'#ffffff18');
+ g.save();g.translate(rnd(-shake,shake),rnd(-shake,shake)-cam);shake*=.88;
+ for(const m of gems){const s=6+Math.sin(performance.now()/180+m.x);g.fillStyle=O;g.beginPath();g.moveTo(m.x,m.y-s);g.lineTo(m.x+s*.7,m.y);g.lineTo(m.x,m.y+s);g.lineTo(m.x-s*.7,m.y);g.fill()}
+ for(const n of rings){
+  const on=b.on===n;
+  g.strokeStyle=on?O:'#f2f2ef';g.lineWidth=on?2:1.2;g.globalAlpha=b.from&&n.id<b.from.id?.25:1;
+  g.beginPath();g.arc(n.x,n.y,n.r,0,TAU);g.stroke();
+  g.fillStyle=g.strokeStyle;g.beginPath();g.arc(n.x,n.y,2,0,TAU);g.fill();
+ }
+ g.globalAlpha=1;g.fillStyle=O;
+ trail.forEach((p,i)=>{const f=1-i/trail.length;g.globalAlpha=f*.35;g.beginPath();g.arc(p.x,p.y,6*f,0,TAU);g.fill()});
+ for(const p of parts){g.globalAlpha=Math.max(0,p.l);g.fillRect(p.x,p.y,2,2)}
+ g.globalAlpha=1;g.shadowColor=O;g.shadowBlur=18;g.beginPath();g.arc(b.x,b.y,7,0,TAU);g.fill();g.shadowBlur=0;
+ g.restore();
+ if(msgT>0&&msg){g.globalAlpha=msgT;text(msg,H*.3,16,O);g.globalAlpha=1}
+ if(state!=='play'){
+  g.fillStyle='#0e0f13cc';g.fillRect(0,0,W,H);
+  text('Orbit',H*.34,38);
+  if(state==='over'){text(score,H*.46,54,O);text('Best '+best,H*.52,14)}
+  else{text('Tap or press space to jump.',H*.45,13);text('Hit a ring through its centre',H*.49,13);text('to build a combo.',H*.52,13)}
+  text(state==='over'?'Tap to play again':'Tap to start',H*.65,18,O);
+ }
+}
+let last=0;
+function loop(t){
+ const dt=Math.min((t-last)/1000||0,.02);last=t;
+ if(state==='play'){update(dt);trail.unshift({x:b.x,y:b.y});if(trail.length>14)trail.pop()}
+ for(const p of parts){p.x+=p.vx*dt;p.y+=p.vy*dt;p.l-=dt*2}
+ parts=parts.filter(p=>p.l>0);msgT-=dt;
+ draw();requestAnimationFrame(loop);
+}
+reset();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
